@@ -24,8 +24,6 @@
 
 AnsIt 把反检测放在设计的中心：从触发、识屏到答案显示，尽量减少目标应用可以感知的额外信号，让普通屏幕捕获保留完整底图。
 
-**1.1** 修复了 HyperOS 3.0 等双状态栏（`TYPE_STATUS_BAR_ADDITIONAL`）系统上仅桌面可触发、应用内无响应的问题，并放宽状态栏系统窗口类型兼容。[更新日志与签名 APK](https://github.com/AntiOblivionis/AnsIt/releases/tag/1.1)
-
 ## 反检测，贯穿一次答题
 
 - **触发留在系统界面。** 仅在 SystemUI 中识别长按，目标应用内不注入 AnsIt 的手势处理代码，也不新增全屏触摸窗口。
