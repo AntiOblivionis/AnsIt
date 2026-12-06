@@ -73,6 +73,26 @@ public class StatusBarTargetTest {
         assertTrue(StatusBarTarget.hit(bar, 375, 10));
         assertFalse(StatusBarTarget.hit(bar, 250, 10));
     }
+    @Test public void acceptsAdditionalAndCustomSystemStatusBarWindowsOnDefaultDisplayOnlyWhenVisible() {
+        for (int type : new int[]{2041 /* TYPE_STATUS_BAR_ADDITIONAL */, 2099 /* OEM system status bar */}) {
+            Bar bar = bar(24);
+            ((WindowManager.LayoutParams) bar.getLayoutParams()).type = type;
+            battery(bar, 368, 4);
+            assertTrue(StatusBarTarget.isStatusBarWindow(bar));
+            assertTrue(StatusBarTarget.hit(bar, 375, 10));
+            assertFalse(StatusBarTarget.hit(bar, 250, 10));
+            bar.setAlpha(0);
+            assertFalse(StatusBarTarget.hit(bar, 375, 10));
+            bar.setAlpha(1);
+            bar.shown = false;
+            assertFalse(StatusBarTarget.hit(bar, 375, 10));
+            bar.shown = true;
+            int id = ShadowDisplayManager.addDisplay("w800dp-h600dp");
+            bar.display = bar.getContext().getSystemService(DisplayManager.class).getDisplay(id);
+            assertFalse(StatusBarTarget.isStatusBarWindow(bar));
+            assertFalse(StatusBarTarget.hit(bar, 375, 10));
+        }
+    }
     @Test public void doesNotObserveApplicationShadeNavigationOrOverlayWindows() {
         Bar bar = bar(24);
         for (int type : new int[]{WindowManager.LayoutParams.TYPE_BASE_APPLICATION,

@@ -24,7 +24,7 @@
 
 AnsIt 把反检测放在设计的中心：从触发、识屏到答案显示，尽量减少目标应用可以感知的额外信号，让普通屏幕捕获保留完整底图。
 
-**1.0** 新增了 URI 快捷触发和自定义答题提示词。多题时优先紧凑列出答案，测试的 HyperOS 4 设备上切题可保留原页面的滚动位置。[更新日志与签名 APK](https://github.com/AntiOblivionis/AnsIt/releases/tag/1.0)
+**1.1** 修复了 HyperOS 3.0 等双状态栏（`TYPE_STATUS_BAR_ADDITIONAL`）系统上仅桌面可触发、应用内无响应的问题，并放宽状态栏系统窗口类型兼容。[更新日志与签名 APK](https://github.com/AntiOblivionis/AnsIt/releases/tag/1.1)
 
 ## 反检测，贯穿一次答题
 

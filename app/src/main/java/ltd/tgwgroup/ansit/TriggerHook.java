@@ -278,7 +278,7 @@ public final class TriggerHook implements IXposedHookLoadPackage, IXposedHookZyg
             io.execute(() -> handler.post(() -> finishTap(tap, first)));
         }
         void finishTap(StatusBarTap tap, StatusBarTap first) {
-            boolean claim = !detached && tap.active(gate) && !locked() && root.isShown()
+            boolean claim = !detached && tap.active(gate) && !locked() && root.isShown() && root.getAlpha() > 0
                 && (first == null || tap.sharesMode(first, gate));
             resolveTap(first, claim);
             resolveTap(tap, claim);
@@ -325,7 +325,7 @@ public final class TriggerHook implements IXposedHookLoadPackage, IXposedHookZyg
                         tap.prepared = true;
                         if (!tap.active(gate)) resolveTap(tap, false);
                         if (!state.live(attempt)) return;
-                        if (ready == null || !root.isShown() || locked()
+                        if (ready == null || !root.isShown() || root.getAlpha() <= 0 || locked()
                             || !gate.allowed(attempt.gateRevision, ready.instance()) || !state.arm(attempt, ready)) {
                             reset(); return;
                         }

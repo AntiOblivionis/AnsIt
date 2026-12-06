@@ -9,13 +9,25 @@ import android.view.WindowManager;
 
 /** Uses Android window types and root-local geometry; no vendor SystemUI class is required. */
 final class StatusBarTarget {
+    private static final int TYPE_NAVIGATION_BAR = WindowManager.LayoutParams.FIRST_SYSTEM_WINDOW + 19;
+    private static final int TYPE_NOTIFICATION_SHADE = WindowManager.LayoutParams.FIRST_SYSTEM_WINDOW + 40;
+
     static boolean isStatusBarWindow(View root) {
         if (root != root.getRootView()) return false;
         if (!(root.getLayoutParams() instanceof WindowManager.LayoutParams params)
-                || params.type != WindowManager.LayoutParams.TYPE_STATUS_BAR) return false;
+                || !isAllowedWindowType(params.type)) return false;
         Display display = root.getDisplay();
         // RootMain captures the default display; never trigger it from a different display's bar.
         return display != null && display.getDisplayId() == Display.DEFAULT_DISPLAY;
+    }
+
+    private static boolean isAllowedWindowType(int type) {
+        // TriggerHook already targets status bar view classes; allow OEM/auxiliary system status
+        // bar window types (such as TYPE_STATUS_BAR_ADDITIONAL = 2041) while excluding non-bar windows.
+        return type >= WindowManager.LayoutParams.FIRST_SYSTEM_WINDOW
+                && type != TYPE_NAVIGATION_BAR
+                && type != WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+                && type != TYPE_NOTIFICATION_SHADE;
     }
 
     static boolean hit(View root, float x, float y) {
