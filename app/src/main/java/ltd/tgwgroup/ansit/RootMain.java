@@ -494,13 +494,14 @@ public final class RootMain {
                 String result = turn.text;
                 synchronized (RootMain.class) {
                     if (active && generation.get() == request) {
-                        conversation.append(base64, result);
+                        // 历史只保存不含汇总尾注的正文，浮层展示才带尾注，避免下一轮上下文被尾注干扰。
+                        conversation.append(base64, turn.body);
                         // 纯文本模型下一轮需要的是本轮识屏文字而非截图，所以单独记录文字历史。
                         if (turn.transcript != null) {
                             synchronized (textConversation) {
                                 try {
                                     textConversation.add(new JSONObject().put("role", "user").put("content", "【上一题截图文字转写】\n" + turn.transcript));
-                                    textConversation.add(LlmCall.assistantMessage(result));
+                                    textConversation.add(LlmCall.assistantMessage(turn.body));
                                     while (textConversation.size() > TEXT_HISTORY_MAX_TURNS * 2) textConversation.remove(0);
                                 } catch (Exception ignored) { }
                             }

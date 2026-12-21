@@ -52,16 +52,20 @@ final class ModelCatalog {
         CloudModel(String id, Boolean multimodal) { this.id = id; this.multimodal = multimodal; }
     }
 
-    /** 云端列表未给出类型信息时，按模型名称关键词推断是否为多模态。 */
+    /**
+     * 云端列表未给出类型信息时，按模型名称关键词推断是否为多模态。
+     * 只保留明确代表图片输入的标记，避免 "4.5"、"o1" 这类通用子串把纯文本模型误判为多模态；
+     * 推断结果仅作默认值，界面上允许用户点击类型标签手动修正。
+     */
     static boolean guessMultimodal(String model) {
         if (model == null) return false;
         String value = model.toLowerCase(Locale.ROOT);
-        String[] markers = {"vision", "-vl", "_vl", "/vl", "vl-", "vl_", "4o", "4v", "4.1", "4.5", "gemini",
-            "claude-3", "claude-4", "claude-sonnet", "claude-opus", "claude-haiku", "gpt-5", "o1", "o3", "o4",
-            "omni", "grok-2-vision", "grok-3", "grok-4", "glm-4v", "glm-4.5v", "glm-4.6v", "qwen-vl", "qwen2-vl",
+        String[] markers = {"vision", "-vl", "_vl", "/vl", "vl-", "vl_", "4o", "4v", "gemini",
+            "claude-3", "claude-4", "claude-sonnet", "claude-opus", "claude-haiku", "gpt-5", "omni",
+            "grok-2-vision", "grok-3", "grok-4", "glm-4v", "glm-4.5v", "glm-4.6v", "qwen-vl", "qwen2-vl",
             "qwen2.5-vl", "qvq", "internvl", "llava", "pixtral", "minicpm-v", "doubao-vision", "doubao-seed",
-            "hunyuan-vision", "yi-vision", "phi-3.5-vision", "phi-4", "kimi-vl", "kimi-k2", "step-1v", "step-1o",
-            "ernie-4.5-vl", "deepseek-vl", "deepseek-ocr", "dots", "mistral-large", "mistral-medium", "cogvlm", "glm-4o"};
+            "hunyuan-vision", "yi-vision", "phi-3.5-vision", "kimi-vl", "step-1v",
+            "ernie-4.5-vl", "deepseek-vl", "deepseek-ocr", "cogvlm"};
         for (String marker : markers) if (value.contains(marker)) return true;
         return false;
     }

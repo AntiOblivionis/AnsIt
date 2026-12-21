@@ -50,10 +50,15 @@ final class MultiModelAnswer {
 
     private MultiModelAnswer() { }
 
-    /** 一轮答题的结果：最终展示文字，以及本轮识屏转写（未发生识屏时为 null，用于纯文本模型的连续上下文）。 */
+    /**
+     * 一轮答题的结果。
+     * {@code text} 是带汇总尾注、用于浮层展示的完整文字；{@code body} 是不含尾注的最终答案正文，
+     * 写入连续答题历史时只保存正文，避免下一轮把「—— 汇总：…」尾注当成题目内容。
+     * {@code transcript} 是本轮识屏转写（未发生识屏时为 null），用于纯文本模型的连续上下文。
+     */
     static final class Result {
-        final String text, transcript;
-        Result(String text, String transcript) { this.text = text; this.transcript = transcript; }
+        final String text, body, transcript;
+        Result(String text, String body, String transcript) { this.text = text; this.body = body; this.transcript = transcript; }
     }
 
     /** 简化入口：只返回最终展示文字，供测试与单模型场景使用。 */
@@ -83,13 +88,13 @@ final class MultiModelAnswer {
                 // 单个多模态模型：保持上游原版行为，一次请求直接看图作答，无汇总尾注。
                 String text = parent.answerImage(config, base64Png,
                     search.enabled ? new DeepSeekSearch(parent, search.key) : null, history, prompt);
-                return new Result(text, null);
+                return new Result(text, text, null);
             }
             // 单个纯文本模型：先由识屏模型转写，再基于文字作答；单模型不显示汇总尾注。
             String transcript = recognize(parent, pool, base64Png, prompt);
             String text = parent.answerText(config, transcript,
                 search.enabled ? new DeepSeekSearch(parent, search.key) : null, textHistory, prompt);
-            return new Result(text, transcript);
+            return new Result(text, text, transcript);
         }
 
         // 多模型：识屏（如有纯文本模型）与多模态模型作答可并行开始。
@@ -100,7 +105,13 @@ final class MultiModelAnswer {
         for (Outcome outcome : outcomes) if (outcome.answer != null) successes.add(outcome);
         List<Outcome> failures = new ArrayList<>();
         for (Outcome outcome : outcomes) if (outcome.answer == null) failures.add(outcome);
-        if (successes.isEmpty()) throw new LlmCall.Failure("所有模型均请求失败：" + failures.get(0).detail());
+        if (successes.isEmpty()) {
+            // 全部模型都因上下文过长失败时，沿用上游的「上下文已满」语义，让 RootMain 正确标记会话已满。
+            boolean allContextFull = true;
+            for (Outcome failure : failures) if (!failure.contextFull) { allContextFull = false; break; }
+            if (allContextFull) throw new LlmCall.ContextFull();
+            throw new LlmCall.Failure("所有模型均请求失败：" + failures.get(0).detail());
+        }
 
         String transcript = recognition == null ? null : recognition.transcript();
         String body;
@@ -127,7 +138,7 @@ final class MultiModelAnswer {
                 }
             }
         }
-        return new Result(body + "\n\n—— " + footer(outcomes, successes, failures, judgeNote), transcript);
+        return new Result(body + "\n\n—— " + footer(outcomes, successes, failures, judgeNote), body, transcript);
     }
 
     /** 同步识屏（单模型纯文本路径使用）：优先指定识屏模型，失败自动回退其他多模态模型。 */
@@ -220,11 +231,11 @@ final class MultiModelAnswer {
                             // 纯文本模型只接收文字（识屏转写 + 历史文字），不发送任何图片。
                             answer = child.answerText(config, transcript, searchClient, textHistory, prompt);
                         }
-                        outcomes.set(index, new Outcome(entry, answer, null));
+                        outcomes.set(index, new Outcome(entry, answer, null, false));
                     } catch (CancellationException cancelled) {
-                        outcomes.set(index, new Outcome(entry, null, "已取消"));
+                        outcomes.set(index, new Outcome(entry, null, "已取消", false));
                     } catch (Throwable failure) {
-                        outcomes.set(index, new Outcome(entry, null, detail(failure)));
+                        outcomes.set(index, new Outcome(entry, null, detail(failure), failure instanceof LlmCall.ContextFull));
                     } finally { done.countDown(); }
                 });
             }
@@ -237,7 +248,7 @@ final class MultiModelAnswer {
             for (LlmCall child : children) parent.detach(child);
             executor.shutdownNow();
         }
-        for (int i = 0; i < outcomes.size(); i++) if (outcomes.get(i) == null) outcomes.set(i, new Outcome(entries.get(i), null, "未返回"));
+        for (int i = 0; i < outcomes.size(); i++) if (outcomes.get(i) == null) outcomes.set(i, new Outcome(entries.get(i), null, "未返回", false));
         return outcomes;
     }
 
@@ -385,9 +396,26 @@ final class MultiModelAnswer {
         StringBuilder text = new StringBuilder("汇总：成功 ").append(successes.size()).append('/').append(outcomes.size()).append(" · ").append(judgeNote);
         if (!failures.isEmpty()) {
             text.append("\n请求失败：");
-            for (int i = 0; i < failures.size(); i++) {
-                if (i > 0) text.append("、");
-                text.append(failures.get(i).entry.label()).append("（").append(limit(failures.get(i).detail(), 40)).append("）");
+            // 多个纯文本模型共用一次识屏，识屏失败时它们的失败原因相同：
+            // 模型名合并列出，失败原因只在末尾写一次，避免尾注重复。
+            List<Outcome> modelFailures = new ArrayList<>();
+            List<String> recognitionLabels = new ArrayList<>();
+            String recognitionFailure = null;
+            for (Outcome failure : failures) {
+                if (failure.detail().startsWith("识屏失败：")) {
+                    recognitionLabels.add(failure.entry.label());
+                    if (recognitionFailure == null) recognitionFailure = failure.detail();
+                } else modelFailures.add(failure);
+            }
+            boolean first = true;
+            for (Outcome failure : modelFailures) {
+                if (!first) text.append("、");
+                first = false;
+                text.append(failure.entry.label()).append("（").append(limit(failure.detail(), 40)).append("）");
+            }
+            if (recognitionFailure != null) {
+                if (!first) text.append("；");
+                text.append(String.join("、", recognitionLabels)).append("（").append(limit(recognitionFailure, 60)).append("）");
             }
         }
         return text.toString();
@@ -428,8 +456,10 @@ final class MultiModelAnswer {
     private static final class Outcome {
         final ModelPool.Entry entry;
         final String answer, failure;
-        Outcome(ModelPool.Entry entry, String answer, String failure) {
-            this.entry = entry; this.answer = answer; this.failure = failure;
+        /** 该模型请求是否因上下文过长失败；全部模型都如此时整体抛出 ContextFull。 */
+        final boolean contextFull;
+        Outcome(ModelPool.Entry entry, String answer, String failure, boolean contextFull) {
+            this.entry = entry; this.answer = answer; this.failure = failure; this.contextFull = contextFull;
         }
         String detail() { return failure == null ? "" : failure; }
     }

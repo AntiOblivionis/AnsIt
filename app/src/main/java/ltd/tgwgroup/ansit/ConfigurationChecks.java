@@ -53,7 +53,10 @@ final class ConfigurationChecks {
      * 全部通过后才写入配置，任一项失败都保留原配置不变。
      */
     PoolResult savePool(LlmCall call, ModelPool pool, boolean tools, File target) throws Exception {
-        call.limitSeconds(240);
+        // 每个参与检测的模型最多两次 35 秒请求（多模态还含工具续答），按模型数动态给总时长并封顶。
+        int checked = 0;
+        for (ModelPool.Entry entry : pool.entries()) if (entry.enabled || entry.judge) checked++;
+        call.limitSeconds(Math.min(600, 60 + 45 * Math.max(1, checked)));
         PoolResult result = validatePool(call, pool, tools);
         call.check();
         publisher.write(target, pool.json());

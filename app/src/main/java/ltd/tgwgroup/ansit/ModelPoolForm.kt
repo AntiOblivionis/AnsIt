@@ -101,6 +101,12 @@ internal fun ModelPoolForm.toggleJudge(providerId: String, model: String): Model
     return replaceProvider(provider.updateModel(model) { it.copy(judge = !it.judge) })
 }
 
+/** 手动纠正自动判断的模型类型（多模态 / 纯文本），用于关键词推断或云端信息误判时。 */
+internal fun ModelPoolForm.toggleMultimodal(providerId: String, model: String): ModelPoolForm {
+    val provider = provider(providerId) ?: return this
+    return replaceProvider(provider.updateModel(model) { it.copy(multimodal = !it.multimodal) })
+}
+
 /** 勾选或取消「作为识屏模型」：同一时间只指定一个识屏模型。 */
 internal fun ModelPoolForm.selectRecognition(providerId: String, model: String): ModelPoolForm {
     val current = providers.firstOrNull { it.id == recognitionProviderId }?.models?.firstOrNull { it.model == recognitionModel }

@@ -377,7 +377,8 @@ private fun SearchConfigurationCard(state: MainState, onEdit: (SearchForm) -> Un
     Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainerLow) {
         Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Text("DeepSeek 网页搜索", style = MaterialTheme.typography.titleLarge)
-            Text("让主模型在需要时搜索公开网页。启用后，主模型须同时支持图片输入与工具调用。",
+            Text("让主模型在需要时搜索公开网页。启用后，主模型须同时支持图片输入与工具调用；" +
+                "多模型并行作答时，每个作答模型各自按需搜索，请求次数和费用会相应增加。",
                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("允许 AI 按需搜索", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))

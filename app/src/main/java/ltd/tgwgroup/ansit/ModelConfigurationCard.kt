@@ -254,7 +254,7 @@ private fun ProviderEditor(
             visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
             trailingIcon = { TextButton(onClick = { showKey = !showKey }) { Text(if (showKey) "隐藏" else "显示") } },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Next))
-        Text("模型（勾选「作答」参与答题；勾选「裁判」负责汇总判定，可多选；类型自动判断）",
+        Text("模型（勾选「作答」参与答题；勾选「裁判」负责汇总判定，可多选；类型自动判断，点类型标签可手动切换）",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         provider.models.forEach { model -> ModelRow(provider, model, enabled, onPoolEdit, pool) }
         AddModelRow(provider, enabled, update)
@@ -306,9 +306,11 @@ private fun ModelRow(provider: ProviderForm, model: ModelForm, enabled: Boolean,
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(model.model, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
                 Spacer(Modifier.width(8.dp))
-                // 类型标签仅作展示：多模态模型直接看截图，纯文本模型走识屏转写后作答。
-                Surface(shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.surfaceContainerHighest) {
-                    Text(typeLabel(model.multimodal), modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                // 类型默认自动判断；点击标签可手动纠正（自动判断误判时使用）。
+                Surface(shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    onClick = { onPoolEdit(pool.toggleMultimodal(provider.id, model.model)) },
+                    enabled = enabled, modifier = Modifier.testTag("model_type_" + model.model)) {
+                    Text(typeLabel(model.multimodal) + " ⇄", modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
                         style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
@@ -361,11 +363,11 @@ private fun AddModelRow(provider: ProviderForm, enabled: Boolean, update: (Provi
     // 手动填写模型名时按名称提示类型；若填的是纯文本模型，提示需要多模态模型提供识屏能力。
     val willBeMultimodal = ModelCatalog.guessMultimodal(draft.trim())
     if (draft.isNotBlank() && !willBeMultimodal && !provider.models.any { it.model == draft.trim() }) {
-        Text("将按纯文本模型处理：它看不到屏幕，需要至少一个多模态模型负责识屏（可在下方选择识屏模型）。",
+        Text("将按纯文本模型处理：它看不到屏幕，需要至少一个多模态模型负责识屏（可在下方选择识屏模型）。若判断有误，添加后可点击类型标签切换。",
             style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
     if (draft.isNotBlank() && willBeMultimodal && !provider.models.any { it.model == draft.trim() }) {
-        Text("将按多模态模型处理：可直接看图，也可被指定为识屏模型。",
+        Text("将按多模态模型处理：可直接看图，也可被指定为识屏模型。若判断有误，添加后可点击类型标签切换。",
             style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }

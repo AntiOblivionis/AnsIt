@@ -246,6 +246,77 @@ public class MultiModelAnswerTest {
         assertFalse(ModelCatalog.guessMultimodal("deepseek-chat"));
         assertFalse(ModelCatalog.guessMultimodal("qwen-plus"));
         assertFalse(ModelCatalog.guessMultimodal("moonshot-v1-8k"));
+        // 收紧关键词后，通用子串不再把纯文本模型误判为多模态。
+        assertFalse(ModelCatalog.guessMultimodal("glm-4.5"));
+        assertFalse(ModelCatalog.guessMultimodal("o1-mini"));
+        assertFalse(ModelCatalog.guessMultimodal("mistral-large-latest"));
+        assertFalse(ModelCatalog.guessMultimodal("kimi-k2-0711-preview"));
+    }
+
+    @Test public void allModelsContextFullSurfacesContextFullInsteadOfGenericFailure() throws Exception {
+        try (MockWebServer server = new MockWebServer()) {
+            server.setDispatcher(new Router((model, body) -> new MockResponse().setResponseCode(400)
+                .setBody("{\"error\":{\"message\":\"This model's maximum context length is 8192 tokens\"}}")));
+            server.start();
+            String url = server.url("/v1").toString();
+            ModelPool pool = pool(List.of(provider("p1", "P1", url, "k1",
+                "m-a", true, false, true, "m-b", true, false, true, "m-j", false, true, true)));
+            assertThrows(LlmCall.ContextFull.class, () -> run(new LlmCall(), pool, "frame"));
+        }
+    }
+
+    @Test public void contextFullFromOnlySomeModelsStillUsesRemainingAnswer() throws Exception {
+        try (MockWebServer server = new MockWebServer()) {
+            server.setDispatcher(new Router((model, body) -> switch (model) {
+                case "m-a" -> new MockResponse().setBody(reply("可用答案"));
+                default -> new MockResponse().setResponseCode(400)
+                    .setBody("{\"error\":{\"message\":\"maximum context length exceeded\"}}");
+            }));
+            server.start();
+            String url = server.url("/v1").toString();
+            ModelPool pool = pool(List.of(provider("p1", "P1", url, "k1",
+                "m-a", true, false, true, "m-b", true, false, true, "m-j", false, true, true)));
+            String answer = run(new LlmCall(), pool, "frame");
+            assertTrue(answer.startsWith("可用答案"));
+            assertTrue(answer.contains("成功 1/2"));
+        }
+    }
+
+    @Test public void resultBodyExcludesFooterWhileDisplayTextIncludesIt() throws Exception {
+        try (MockWebServer server = new MockWebServer()) {
+            server.setDispatcher(new Router((model, body) -> new MockResponse().setBody(reply("42"))));
+            server.start();
+            String url = server.url("/v1").toString();
+            ModelPool pool = pool(List.of(provider("p1", "P1", url, "k1",
+                "m-a", true, false, true, "m-b", true, false, true, "m-j", false, true, true)));
+            MultiModelAnswer.Result result = MultiModelAnswer.turn(new LlmCall(), pool, SearchConfig.disabled(),
+                "frame", Collections.emptyList(), Collections.emptyList(), AnswerPromptConfig.DEFAULT);
+            assertEquals("42", result.body);
+            assertFalse(result.body.contains("汇总"));
+            assertTrue(result.text.startsWith("42\n\n—— 汇总：成功 2/2"));
+        }
+    }
+
+    @Test public void sharedRecognitionFailureIsMergedInFooter() throws Exception {
+        try (MockWebServer server = new MockWebServer()) {
+            server.setDispatcher(new Router((model, body) -> {
+                String system = body.getJSONArray("messages").getJSONObject(0).optString("content", "");
+                if (system.startsWith("你是识屏转写助手")) return new MockResponse().setResponseCode(503);
+                return new MockResponse().setBody(reply("答案"));
+            }));
+            server.start();
+            String url = server.url("/v1").toString();
+            ModelPool pool = pool(List.of(provider("p1", "P1", url, "k1",
+                "vision-a", true, false, true, "text-a", true, false, false, "text-b", true, false, false,
+                "m-j", false, true, true)));
+            String answer = run(new LlmCall(), pool, "frame");
+            // 两个纯文本模型都因同一份识屏失败而失败，尾注只保留一条识屏失败说明。
+            assertTrue(answer.startsWith("答案"));
+            assertTrue(answer.contains("成功 1/3"));
+            int first = answer.indexOf("识屏失败");
+            assertTrue(first > 0);
+            assertEquals(first, answer.lastIndexOf("识屏失败"));
+        }
     }
 
     @Test public void pureTextModelAnswersFromTranscriptWithoutReceivingAnyImage() throws Exception {
