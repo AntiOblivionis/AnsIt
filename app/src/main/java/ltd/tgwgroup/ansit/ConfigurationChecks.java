@@ -1,6 +1,8 @@
 package ltd.tgwgroup.ansit;
 
 import java.io.File;
+import java.util.ArrayList;
+import java.util.List;
 import org.json.JSONObject;
 
 /** Real requests are checked before a caller may publish new settings. */
@@ -44,5 +46,52 @@ final class ConfigurationChecks {
             result += "，主模型图片与工具调用检测通过";
         } else if (search.enabled) result += "；请再检测保存模型配置以确认工具能力";
         return result;
+    }
+
+    /**
+     * 检测整个模型池：多模态模型发送测试图片校验；纯文本模型只发送文字校验码，不要求识别图片。
+     * 全部通过后才写入配置，任一项失败都保留原配置不变。
+     */
+    PoolResult savePool(LlmCall call, ModelPool pool, boolean tools, File target) throws Exception {
+        call.limitSeconds(240);
+        PoolResult result = validatePool(call, pool, tools);
+        call.check();
+        publisher.write(target, pool.json());
+        return result;
+    }
+
+    PoolResult validatePool(LlmCall call, ModelPool pool, boolean tools) throws Exception {
+        pool.validateForUse();
+        int multimodal = 0, text = 0;
+        for (ModelPool.Entry entry : pool.entries()) {
+            if (!entry.enabled && !entry.judge) continue;
+            call.check();
+            ApiConfig config = entry.toApiConfig();
+            boolean requireTools = tools && entry.enabled;
+            if (entry.multimodal) {
+                call.verifyModel(config, probes.create(), requireTools);
+                multimodal++;
+            } else {
+                call.verifyTextModel(config, randomCode(), requireTools);
+                text++;
+            }
+        }
+        return new PoolResult(multimodal, text, tools);
+    }
+
+    private static String randomCode() {
+        return String.format(java.util.Locale.ROOT, "%06d", new java.security.SecureRandom().nextInt(1_000_000));
+    }
+
+    static final class PoolResult {
+        final int multimodal, text; final boolean tools;
+        PoolResult(int multimodal, int text, boolean tools) { this.multimodal = multimodal; this.text = text; this.tools = tools; }
+        String message() {
+            StringBuilder result = new StringBuilder("已检测 ").append(multimodal + text).append(" 个模型");
+            List<String> parts = new ArrayList<>();
+            if (multimodal > 0) parts.add("多模态 " + multimodal + " 个（图片输入" + (tools ? "与工具调用" : "") + "）");
+            if (text > 0) parts.add("纯文本 " + text + " 个（文字接口" + (tools ? "与工具调用" : "") + "）");
+            return result.append("：").append(String.join("、", parts)).toString();
+        }
     }
 }

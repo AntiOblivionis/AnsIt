@@ -95,10 +95,10 @@ internal fun AnsItScreen(model: MainViewModel) {
     if (state.showAdjustment) {
         OverlayEditor(state.overlay, state.overlaySaving, snackbar, model::saveOverlay, model::cancelAdjustment)
     } else {
-        AnsItContent(state, snackbar, model::edit, model::save, model::toggle, model::check,
+        AnsItContent(state, snackbar, model::editPool, model::save, model::toggle, model::check,
             model::showGuide, model::dismissGuide, model::restartSystemUi, model::showAdjustment,
             model::editSearch, model::saveSearch, model::cancelValidation, model::editTrigger, model::saveTrigger,
-            model::editTriggerSwap, model::editAnswerPrompt, model::saveAnswerPrompt)
+            model::editTriggerSwap, model::editAnswerPrompt, model::saveAnswerPrompt, model::fetchModels)
     }
 }
 
@@ -107,7 +107,7 @@ internal fun AnsItScreen(model: MainViewModel) {
 internal fun AnsItContent(
     state: MainState,
     snackbar: SnackbarHostState = remember { SnackbarHostState() },
-    onEdit: (ApiForm) -> Unit = {},
+    onEdit: (ModelPoolForm) -> Unit = {},
     onSave: () -> Unit = {},
     onToggle: () -> Unit = {},
     onCheck: () -> Unit = {},
@@ -123,6 +123,7 @@ internal fun AnsItContent(
     onTriggerSwap: (Boolean) -> Unit = {},
     onPromptEdit: (String) -> Unit = {},
     onPromptSave: () -> Unit = {},
+    onFetchModels: (String) -> Unit = {},
 ) {
     var confirmRestart by remember { mutableStateOf(false) }
     var showAbout by rememberSaveable { mutableStateOf(false) }
@@ -169,7 +170,7 @@ internal fun AnsItContent(
                 }
 
                 TriggerSettingsCard(state, onTriggerEdit, onTriggerSave, onTriggerSwap)
-                ConfigurationCard(state, onEdit, onSave, onCancelValidation)
+                ModelConfigurationCard(state, onEdit, onFetchModels, onSave, onCancelValidation)
                 SearchConfigurationCard(state, onSearchEdit, onSearchSave, onCancelValidation)
                 AnswerPromptCard(state, onPromptEdit, onPromptSave)
 
@@ -365,49 +366,6 @@ private fun ServiceCard(state: MainState, onToggle: () -> Unit, onCheck: () -> U
 private fun StatusPill(text: String, color: Color) {
     Surface(shape = CircleShape, color = color.copy(alpha = .08f), contentColor = color) {
         Text(text, Modifier.padding(horizontal = 10.dp, vertical = 6.dp), style = MaterialTheme.typography.labelMedium)
-    }
-}
-
-@Composable
-private fun ConfigurationCard(state: MainState, onEdit: (ApiForm) -> Unit, onSave: () -> Unit, onCancel: () -> Unit) {
-    val form = state.form
-    var showKey by remember { mutableStateOf(false) }
-    val focus = LocalFocusManager.current
-    val keyboard = LocalSoftwareKeyboardController.current
-    val enabled = !state.saving && !state.searchSaving
-    Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainerLow) {
-        Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("模型配置", style = MaterialTheme.typography.titleLarge)
-                Text("使用支持图片输入的 OpenAI 兼容接口。连续答题时，双击可保留上一轮上下文。",
-                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            OutlinedTextField(form.address, { onEdit(form.copy(address = it)) }, modifier = Modifier.fillMaxWidth(),
-                label = { Text("接口地址") }, placeholder = { Text("https://api.example.com/v1") }, singleLine = true,
-                enabled = enabled, supportingText = { Text("支持基础地址或完整 /chat/completions 地址") },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next))
-            OutlinedTextField(form.key, { onEdit(form.copy(key = it)) }, modifier = Modifier.fillMaxWidth(),
-                label = { Text("API Key") }, singleLine = true, enabled = enabled,
-                visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
-                trailingIcon = { TextButton(onClick = { showKey = !showKey }) { Text(if (showKey) "隐藏" else "显示") } },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Next))
-            OutlinedTextField(form.model, { onEdit(form.copy(model = it)) }, modifier = Modifier.fillMaxWidth(),
-                label = { Text("模型名称") }, placeholder = { Text("填写支持视觉输入的模型 ID") }, singleLine = true, enabled = enabled,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                keyboardActions = KeyboardActions(onDone = { focus.clearFocus(); keyboard?.hide() }))
-            if (state.dirty) Text("有未保存的更改", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-            Text("检测会发送一张本地测试图片；启用搜索时也会核对工具调用。", style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
-            FilledTonalButton(onClick = onSave, enabled = enabled, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("model_save_check")) {
-                if (state.saving) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                else Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-                Text(if (state.saving) "正在检测…" else "检测并保存")
-            }
-            state.modelCheck?.let { Text(it, style = MaterialTheme.typography.bodySmall,
-                color = if (state.modelCheckPassed == false) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary) }
-            if (state.saving) TextButton(onClick = onCancel, modifier = Modifier.testTag("cancel_model_check")) { Text("取消检测") }
-        }
     }
 }
 

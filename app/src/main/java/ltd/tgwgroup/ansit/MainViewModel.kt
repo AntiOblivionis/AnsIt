@@ -22,10 +22,10 @@ import kotlinx.coroutines.withContext
 
 internal enum class Operation { NONE, CHECK, UPDATE, START, STOP, RESTART, ADJUST }
 internal enum class RootAccess { UNCHECKED, GRANTED, UNAVAILABLE }
-internal data class ApiForm(val address: String = "", val key: String = "", val model: String = "")
 internal data class SearchForm(val enabled: Boolean = false, val key: String = "")
 internal data class MainState(
-    val form: ApiForm = ApiForm(),
+    val pool: ModelPoolForm = ModelPoolForm(),
+    val poolLoading: Boolean = true,
     val dirty: Boolean = false,
     val saving: Boolean = false,
     val modelCheck: String? = null,
@@ -71,10 +71,11 @@ internal data class UiNotice(val text: String, val saved: Boolean = false)
 internal class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val prefs = application.getSharedPreferences("setup", 0)
     private val apk = application.applicationInfo.sourceDir
-    private val configFile = File(application.filesDir, ApiConfig.FILE_NAME)
+    private val configFile = File(application.filesDir, ModelPool.FILE_NAME)
+    private val legacyConfigFile = File(application.filesDir, ApiConfig.FILE_NAME)
     private val logFile = File(application.filesDir, "root-service.log")
     private val digest by lazy { BuildIdentity.digest(apk) }
-    private var savedForm: ApiForm? = null
+    private var savedPool: ModelPoolForm? = null
     private var savedSearch: SearchForm? = null
     private val searchFile = File(application.filesDir, SearchConfig.FILE_NAME)
     private val triggerFile = File(application.filesDir, TriggerConfig.FILE_NAME)
@@ -95,12 +96,12 @@ internal class MainViewModel(application: Application) : AndroidViewModel(applic
     init {
         viewModelScope.launch {
             val loaded = withContext(Dispatchers.IO) {
-                try { ApiConfig.read(configFile).let { ApiForm(it.address, it.key, it.model) } }
+                try { ModelPool.load(configFile, legacyConfigFile).toForm() }
                 catch (_: Exception) { null }
             }
-            savedForm = loaded
+            savedPool = loaded
             mutable.update {
-                if (!it.dirty && loaded != null) it.copy(form = loaded) else it
+                if (!it.dirty && loaded != null) it.copy(pool = loaded, poolLoading = false) else it.copy(poolLoading = false)
             }
             val layout = withContext(Dispatchers.IO) {
                 try { OverlayConfig.read(File(application.filesDir, OverlayConfig.FILE_NAME)) }
@@ -132,7 +133,10 @@ internal class MainViewModel(application: Application) : AndroidViewModel(applic
         }
     }
 
-    fun edit(form: ApiForm) { mutable.update { it.copy(form = form, dirty = form != savedForm, modelCheck = null, modelCheckPassed = null) } }
+    fun editPool(pool: ModelPoolForm) {
+        mutable.update { it.copy(pool = pool, dirty = pool.semantic() != savedPool?.semantic(),
+            modelCheck = null, modelCheckPassed = null) }
+    }
     fun editSearch(form: SearchForm) {
         mutable.update { it.copy(search = form, searchDirty = form != savedSearch, searchCheck = null, searchCheckPassed = null) }
     }
@@ -190,6 +194,31 @@ internal class MainViewModel(application: Application) : AndroidViewModel(applic
     }
     fun cancelValidation() { validationCall?.cancel() }
 
+    /** Fetches the model id list for one provider without touching the saved configuration. */
+    fun fetchModels(providerId: String) {
+        val provider = state.value.pool.provider(providerId) ?: return
+        if (provider.catalogLoading) return
+        val call = LlmCall()
+        mutable.update { it.copy(pool = it.pool.replaceProvider(provider.copy(catalogLoading = true, catalogError = null))) }
+        viewModelScope.launch {
+            try {
+                val ids = withContext(Dispatchers.IO) { ModelCatalog.fetchModels(call, provider.address, provider.key) }
+                mutable.update { current ->
+                    val fresh = current.pool.provider(providerId) ?: return@update current
+                    current.copy(pool = current.pool.replaceProvider(fresh.copy(catalog = ids, catalogLoading = false,
+                        catalogError = if (ids.isEmpty()) "未返回可用模型，请手动填写模型名称" else null)))
+                }
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (error: Exception) {
+                val message = error.message ?: "获取模型列表失败，请手动填写模型名称"
+                mutable.update { current ->
+                    val fresh = current.pool.provider(providerId) ?: return@update current
+                    current.copy(pool = current.pool.replaceProvider(fresh.copy(catalogLoading = false, catalogError = message)))
+                }
+            }
+        }
+    }
+
     fun saveSearch() {
         if (state.value.saving || state.value.searchSaving) return
         val form = state.value.search
@@ -200,7 +229,14 @@ internal class MainViewModel(application: Application) : AndroidViewModel(applic
             try {
                 val result = withContext(Dispatchers.IO) {
                     val config = SearchConfig(form.enabled, form.key)
-                    val model = if (config.enabled && configFile.isFile) ApiConfig.read(configFile) else null
+                    // 与上游一致：用首个参与作答的多模态模型验证图片与工具调用能力；
+                    // 纯文本模型无法识屏，不作为搜索工具检测对象。
+                    val model = if (config.enabled) {
+                        try {
+                            ModelPool.load(configFile, legacyConfigFile).enabledEntries()
+                                .firstOrNull { it.enabled && it.multimodal }?.toApiConfig()
+                        } catch (_: Exception) { null }
+                    } else null
                     checks.saveSearch(call, config, model, searchFile)
                 }
                 savedSearch = form
@@ -277,20 +313,21 @@ internal class MainViewModel(application: Application) : AndroidViewModel(applic
 
     fun save() {
         if (state.value.saving || state.value.searchSaving) return
-        val form = state.value.form
+        val form = state.value.pool
         val call = LlmCall()
         validationCall = call
         mutable.update { it.copy(saving = true, modelCheck = null, modelCheckPassed = null) }
         viewModelScope.launch {
             try {
                 val result = withContext(Dispatchers.IO) {
-                    val config = ApiConfig(form.address, form.key, form.model)
-                    val search = SearchConfig.read(searchFile)
-                    checks.saveModel(call, config, search.enabled, configFile)
+                    val pool = form.toModelPool()
+                    val search = try { SearchConfig.read(searchFile) } catch (_: Exception) { SearchConfig.disabled() }
+                    // 先校验并检测全部模型，通过后才写入 model-pool.json。
+                    checks.savePool(call, pool, search.enabled, configFile).message()
                 }
-                savedForm = form
+                savedPool = form
                 val message = result + "，已保存"
-                mutable.update { it.copy(dirty = it.form != form, modelCheck = message, modelCheckPassed = true) }
+                mutable.update { it.copy(dirty = it.pool.semantic() != form.semantic(), modelCheck = message, modelCheckPassed = true) }
                 notices.send(UiNotice(message, saved = true))
             } catch (cancelled: CancellationException) {
                 if (!kotlin.coroutines.coroutineContext.isActive) throw cancelled
@@ -308,7 +345,8 @@ internal class MainViewModel(application: Application) : AndroidViewModel(applic
     }
     private fun validationMessage(error: Exception) = when (error) {
         is PrivateSettings.SaveNotConfirmed -> error.message ?: "未能确认配置保存，请重试"
-        is ApiConfig.Invalid, is SearchConfig.Invalid, is LlmCall.Failure -> (error.message ?: "检测失败") + "；原配置未更改"
+        is ModelPool.Invalid, is ApiConfig.Invalid, is SearchConfig.Invalid, is LlmCall.Failure ->
+            (error.message ?: "检测失败") + "；原配置未更改"
         else -> "检测或保存失败，请检查配置与网络后重试；原配置未更改"
     }
     override fun onCleared() { validationCall?.cancel(); super.onCleared() }
@@ -336,8 +374,10 @@ internal class MainViewModel(application: Application) : AndroidViewModel(applic
         when (state.value.service) {
             RootServiceStarter.State.RUNNING -> operate(Operation.STOP) { ServiceController.stop(backend) }
             RootServiceStarter.State.STOPPED -> operate(Operation.START) {
-                if (state.value.dirty) throw ApiConfig.Invalid("请先保存当前接口配置")
-                ApiConfig.read(configFile)
+                if (state.value.dirty) throw ModelPool.Invalid("请先保存当前模型配置")
+                try {
+                    ModelPool.load(configFile, legacyConfigFile).validateForUse()
+                } catch (error: ModelPool.Invalid) { throw error }
                 ServiceController.start(backend, digest)
             }
             RootServiceStarter.State.UNKNOWN -> check()
@@ -391,8 +431,8 @@ internal class MainViewModel(application: Application) : AndroidViewModel(applic
     private suspend fun recover(error: Exception) {
         // A denied read must not immediately ask for root a second time. Re-read only after a mutation.
         val mutated = state.value.operation in setOf(Operation.START, Operation.STOP, Operation.UPDATE, Operation.RESTART, Operation.ADJUST)
-        if (error is ApiConfig.Invalid) {
-            val message = error.message ?: "请先保存接口配置"
+        if (error is ModelPool.Invalid || error is ApiConfig.Invalid) {
+            val message = error.message ?: "请先保存模型配置"
             mutable.update { it.copy(error = message) }
             notices.send(UiNotice(message))
             return
@@ -401,7 +441,7 @@ internal class MainViewModel(application: Application) : AndroidViewModel(applic
         if (actual != null) applySnapshot(actual)
         else mutable.update { it.copy(snapshot = null, root = RootAccess.UNAVAILABLE, hookCurrent = false, serviceCurrent = false) }
         val message = when (error) {
-            is ApiConfig.Invalid, is IOException -> error.message ?: "操作失败，请重试"
+            is ModelPool.Invalid, is IOException -> error.message ?: "操作失败，请重试"
             else -> "自检失败，请确认 Root 授权后重新检查"
         }
         mutable.update { it.copy(error = message) }

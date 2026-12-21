@@ -20,6 +20,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import org.json.JSONObject;
@@ -46,6 +47,9 @@ public final class RootMain {
     private static String lastMonitorError;
     private static final java.util.concurrent.atomic.AtomicReference<String> nextTriggerDump = new java.util.concurrent.atomic.AtomicReference<>();
     private static final AnswerConversation conversation = new AnswerConversation();
+    /** 纯文本模型使用的连续答题历史：只保存上一轮的识屏转写文字和最终答案，不含截图。 */
+    private static final List<JSONObject> textConversation = Collections.synchronizedList(new ArrayList<>());
+    private static final int TEXT_HISTORY_MAX_TURNS = 32;
     private static long modeToken;
     private static long modeSerial;
     private record DisplayState(int width, int height, int rotation, int state, int layerStack, long physicalId, boolean locked) { }
@@ -385,6 +389,7 @@ public final class RootMain {
     private static synchronized void cancel() {
         generation.incrementAndGet(); active = false; modeToken = 0;
         conversation.reset();
+        textConversation.clear();
         if (pendingCall != null) { pendingCall.cancel(); pendingCall = null; }
         if (pendingTask != null) { pendingTask.cancel(true); pendingTask = null; }
         hide();
@@ -409,6 +414,7 @@ public final class RootMain {
         active = true;
         modeToken = ++modeSerial;
         conversation.reset();
+        textConversation.clear();
         runTurn(request, false);
         System.out.println("MODE " + modeToken + " " + request);
     }
@@ -445,7 +451,7 @@ public final class RootMain {
             return;
         }
         long request = generation.incrementAndGet();
-        if (!keepContext) conversation.reset();
+        if (!keepContext) { conversation.reset(); textConversation.clear(); }
         runTurn(request, keepContext);
         System.out.println("NEXT " + (keepContext ? "context " : "fresh ") + request);
     }
@@ -455,7 +461,8 @@ public final class RootMain {
         pendingTask = worker.submit(() -> {
             Bitmap bitmap = null;
             try {
-                ApiConfig config = ApiConfig.read(new java.io.File(CONFIG_DIR, ApiConfig.FILE_NAME));
+                ModelPool pool = ModelPool.load(new java.io.File(CONFIG_DIR, ModelPool.FILE_NAME),
+                    new java.io.File(CONFIG_DIR, ApiConfig.FILE_NAME));
                 SearchConfig search;
                 try { search = SearchConfig.read(new java.io.File(CONFIG_DIR, SearchConfig.FILE_NAME)); }
                 catch (Exception invalidSearch) { search = SearchConfig.disabled(); }
@@ -473,16 +480,31 @@ public final class RootMain {
                     System.out.println("TRIGGER_FRAME " + request + " " + diagnostic);
                 }
                 List<JSONObject> history;
+                List<JSONObject> textHistory;
                 synchronized (RootMain.class) {
                     if (!active || generation.get() != request) return;
-                    show("正在解答…", bitmap.getWidth(), bitmap.getHeight());
+                    String status = pool.enabledEntries().size() > 1
+                        ? "正在解答…（" + pool.enabledEntries().size() + " 个模型并行）" : "正在解答…";
+                    show(status, bitmap.getWidth(), bitmap.getHeight());
                     history = keepContext ? conversation.snapshot() : Collections.emptyList();
+                    synchronized (textConversation) { textHistory = keepContext ? new ArrayList<>(textConversation) : Collections.emptyList(); }
                     System.out.println("REQUEST " + request + (keepContext ? " context" : " fresh"));
                 }
-                String result = api.answer(config, search, base64, history, prompt);
+                MultiModelAnswer.Result turn = MultiModelAnswer.turn(api, pool, search, base64, history, textHistory, prompt);
+                String result = turn.text;
                 synchronized (RootMain.class) {
                     if (active && generation.get() == request) {
                         conversation.append(base64, result);
+                        // 纯文本模型下一轮需要的是本轮识屏文字而非截图，所以单独记录文字历史。
+                        if (turn.transcript != null) {
+                            synchronized (textConversation) {
+                                try {
+                                    textConversation.add(new JSONObject().put("role", "user").put("content", "【上一题截图文字转写】\n" + turn.transcript));
+                                    textConversation.add(LlmCall.assistantMessage(result));
+                                    while (textConversation.size() > TEXT_HISTORY_MAX_TURNS * 2) textConversation.remove(0);
+                                } catch (Exception ignored) { }
+                            }
+                        }
                         show(result, bitmap.getWidth(), bitmap.getHeight());
                         System.out.println("SHOWN " + request);
                     }
@@ -501,7 +523,8 @@ public final class RootMain {
             } catch (Throwable t) {
                 synchronized (RootMain.class) {
                     if (active && generation.get() == request) {
-                        String message = t instanceof ApiConfig.Invalid || t instanceof LlmCall.Failure ? t.getMessage() : "识屏或请求失败，请重试";
+                        String message = t instanceof ApiConfig.Invalid || t instanceof ModelPool.Invalid
+                            || t instanceof LlmCall.Failure ? t.getMessage() : "识屏或请求失败，请重试";
                         try { show(message, displayedOn.width, displayedOn.height); System.out.println("ERROR " + request); }
                         catch (Exception drawing) { cancel(); }
                     }
