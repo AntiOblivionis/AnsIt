@@ -1,9 +1,7 @@
 package ltd.tgwgroup.ansit
 
 import android.app.Application
-import android.system.Os
 import android.os.SystemClock
-import android.util.AtomicFile
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import java.io.File
@@ -251,13 +249,7 @@ internal class MainViewModel(application: Application) : AndroidViewModel(applic
         viewModelScope.launch {
             try {
                 withContext(Dispatchers.IO) {
-                    val target = AtomicFile(File(getApplication<Application>().filesDir, OverlayConfig.FILE_NAME))
-                    val output = target.startWrite()
-                    try {
-                        Os.fchmod(output.fd, 0x180)
-                        output.write(config.json().toString().toByteArray(Charsets.UTF_8))
-                        target.finishWrite(output)
-                    } catch (error: Exception) { target.failWrite(output); throw error }
+                    PrivateSettings.write(File(getApplication<Application>().filesDir, OverlayConfig.FILE_NAME), config.json())
                 }
                 var message = "显示设置已保存，下次识屏使用新布局"
                 if (state.value.service == RootServiceStarter.State.RUNNING) {
