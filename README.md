@@ -136,6 +136,21 @@ AnsIt 把反检测放在设计的中心：从触发、识屏到答案显示，�
 
 更多说明见[使用指南](https://ansit.tgwgroup.ltd/guide/)与[数据说明](https://ansit.tgwgroup.ltd/privacy/)。
 
+## 从源码构建
+
+需要 JDK 17、Android SDK Platform 35（以及匹配的 Build-Tools），并能访问 Maven 仓库。
+
+```bash
+./gradlew :app:testDebugUnitTest   # 单元测试（JUnit + Robolectric + Compose）
+./gradlew :app:assembleDebug       # 生成 app/build/outputs/apk/debug/app-debug.apk
+```
+
+Windows 请使用 `gradlew.bat`。Gradle 找不到 Android SDK 时，设置 `ANDROID_HOME`，或在仓库根目录创建不提交的 `local.properties`（`sdk.dir=...`）。
+
+- 单元测试会把 Robolectric 渲染的界面快照写到 `artifacts/ui-<versionName>/`，该目录已被忽略。
+- `assembleRelease` 需要仓库外的签名配置（`ANDROID_RELEASE_SIGNING_PROPERTIES` 或 `-PreleaseSigningProperties=...`，格式见 `gradle/release-signing.gradle`）；缺少配置时任务直接失败，不会回退到调试签名。
+- 仓库不包含发布密钥，提交 PR 时请勿附带签名材料或真实 API Key。
+
 ## 作者与反馈
 
 由 **[AntiOblivionis](https://github.com/AntiOblivionis)** 开发。
