@@ -54,6 +54,12 @@ class AboutScreenTest {
         compose.onNodeWithTag("about_back").assertIsDisplayed()
     }
 
+    @Test fun privacyCopyMatchesHowContextIsSent() {
+        compose.setContent { AnsItTheme { AboutScreen(onBack = {}) } }
+        compose.onNodeWithText("保留上下文时会把此前各轮的截图与答案一并发送", substring = true)
+            .performScrollTo().assertIsDisplayed()
+    }
+
     @Test
     @Config(qualifiers = "zh-rCN-w320dp-h900dp-night-xhdpi")
     fun narrowDarkLayoutKeepsLinksReachable() {
