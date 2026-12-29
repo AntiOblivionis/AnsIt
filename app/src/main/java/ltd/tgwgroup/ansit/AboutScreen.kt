@@ -111,7 +111,7 @@ internal fun AboutScreen(onBack: () -> Unit, onOpenLink: ((String) -> Unit)? = n
                         AboutLink("代码仓库", "AntiOblivionis/AnsIt", "about_repository", { open(AboutLinks.REPOSITORY) })
                     }
                 }
-                Text("基于 Root 与 LSPosed，在系统界面识别电池区域长按。截图仅发送到你配置的模型接口；每次识屏都是独立会话。",
+                Text("基于 Root 与 LSPosed，在系统界面识别电池区域长按。截图仅发送到你配置的模型接口；默认识屏为独立会话，保留上下文时会把此前各轮的截图与答案一并发送。",
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.height(4.dp))
             }
