@@ -14,7 +14,7 @@ android {
     testOptions {
         unitTests.includeAndroidResources = true
         unitTests.all {
-            systemProperty 'ansit.renderDir', rootProject.file('artifacts/ui-1.2').absolutePath
+            systemProperty 'ansit.renderDir', rootProject.file("artifacts/ui-${android.defaultConfig.versionName}").absolutePath
         }
     }
     buildTypes {
